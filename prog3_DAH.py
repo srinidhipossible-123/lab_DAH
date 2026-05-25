@@ -1,50 +1,144 @@
 from pyspark.sql import SparkSession
 
-# Create Spark Session
-spark = SparkSession.builder.appName("StudentGradeMapReduce").getOrCreate()
+# Create Spark session
+spark = SparkSession.builder \
+    .appName("MatrixMultiplicationMapReduce") \
+    .master("local[1]") \
+    .getOrCreate()
 
-# Spark Context
 sc = spark.sparkContext
 
-# Dataset
-data = [
-    "Alice 85",
-    "Bob 72",
-    "Charlie 60",
-    "David 45",
-    "Eva 55"
+# -------------------------
+# Example Matrices
+# -------------------------
+
+matrix1 = [
+    [1, 2],
+    [3, 4]
 ]
 
-# Create RDD
-rdd = sc.parallelize(data)
+matrix2 = [
+    [5, 6],
+    [7, 8]
+]
 
-# Mapper Function
-def mapper(line):
-    name, marks = line.split()
-    marks = int(marks)
+# -------------------------
+# Convert matrices to indexed elements
+# A -> (i,k,value)
+# B -> (k,j,value)
+# -------------------------
 
-    if marks >= 80:
-        grade = "A"
-    elif marks >= 60:
-        grade = "B"
-    elif marks >= 50:
-        grade = "C"
-    else:
-        grade = "Fail"
+A = []
+for i in range(len(matrix1)):
+    for k in range(len(matrix1[0])):
+        A.append(("A", i, k, matrix1[i][k]))
 
-    return (name, grade)
+B = []
+for k in range(len(matrix2)):
+    for j in range(len(matrix2[0])):
+        B.append(("B", k, j, matrix2[k][j]))
 
-# Apply Map
-mapped = rdd.map(mapper)
+rddA = sc.parallelize(A)
+rddB = sc.parallelize(B)
 
-# Reduce Function (optional here since names are unique)
-result = mapped.reduceByKey(lambda a, b: a)
+# -------------------------
+# Mapper Phase
+# -------------------------
 
-# Output
-print("Student Grades:")
+def mapperA(x):
+    tag, i, k, val = x
+    m = len(matrix2[0])
+    return [((i, j), ("A", k, val)) for j in range(m)]
 
-for name, grade in result.collect():
-    print(name, "->", grade)
+def mapperB(x):
+    tag, k, j, val = x
+    n = len(matrix1)
+    return [((i, j), ("B", k, val)) for i in range(n)]
 
-# Stop Spark Session
+mappedA = rddA.flatMap(mapperA)
+mappedB = rddB.flatMap(mapperB)
+
+mapped = mappedA.union(mappedB)
+
+# -------------------------
+# Shuffle & Group Phase
+# -------------------------
+
+grouped = mapped.groupByKey()
+
+# -------------------------
+# Reducer Phase
+# -------------------------
+
+def reducer(values):
+    A_dict = {}
+    B_dict = {}
+
+    for v in values:
+        if v[0] == "A":
+            A_dict[v[1]] = v[2]
+        else:
+            B_dict[v[1]] = v[2]
+
+    result = 0
+    for k in A_dict:
+        if k in B_dict:
+            result += A_dict[k] * B_dict[k]
+
+    return result
+
+result = grouped.mapValues(reducer)
+
+# -------------------------
+# Collect and Print Result
+# -------------------------
+
+output = result.collect()
+
+print("Result Matrix:")
+for key, value in sorted(output):
+    print(key, "=", value)
+
 spark.stop()
+
+
+# from pyspark.sql import SparkSession
+
+# spark = SparkSession.builder \
+#     .appName("MatrixMultiplication") \
+#     .master("local[1]") \
+#     .getOrCreate()
+
+# sc = spark.sparkContext
+
+# # Example matrices
+# A = [[1,2],
+#      [3,4]]
+
+# B = [[5,6],
+#      [7,8]]
+
+# A_data = []
+# for i in range(len(A)):
+#     for k in range(len(A[0])):
+#         A_data.append((i, k, A[i][k]))
+
+# B_data = []
+# for k in range(len(B)):
+#     for j in range(len(B[0])):
+#         B_data.append((k, j, B[k][j]))
+
+# A_rdd = sc.parallelize(A_data)
+# B_rdd = sc.parallelize(B_data)
+
+# products = A_rdd.cartesian(B_rdd) \
+#     .filter(lambda x: x[0][1] == x[1][0]) \
+#     .map(lambda x: ((x[0][0], x[1][1]), x[0][2] * x[1][2]))
+
+# result = products.reduceByKey(lambda a, b: a + b)
+
+# print("Result Matrix:")
+# for item in sorted(result.collect()):
+#     print(item)
+
+# spark.stop()
